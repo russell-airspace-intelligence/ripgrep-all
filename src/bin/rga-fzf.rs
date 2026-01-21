@@ -26,11 +26,11 @@ fn main() -> anyhow::Result<()> {
         .to_str()
         .context("rga-fzf-open executable is in non-unicode path")?;
 
-    let rg_prefix = format!("{preproc_exe} --files-with-matches --rga-cache-max-blob-len=10M");
+    let rg_prefix = format!("{preproc_exe} --files-with-matches --rga-cache-max-blob-len=10M --rga-and");
 
     let child = Command::new("fzf")
         .arg(format!(
-            "--preview={preproc_exe} --pretty --context 5 {{q}} --rga-fzf-path=_{{}}"
+            "--preview={preproc_exe} --pretty --context 5 --rga-and {{q}} --rga-fzf-path=_{{}}"
         ))
         .arg("--preview-window=70%:wrap")
         .arg("--phony")

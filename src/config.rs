@@ -194,6 +194,15 @@ pub struct RgaConfig {
     #[serde(skip)] // CLI only
     #[structopt(long, help = "Show version of ripgrep itself")]
     pub rg_version: bool,
+
+    /// Enable AND mode: multiple search terms must all match (in any order).
+    ///
+    /// When enabled, space-separated search terms are transformed into a pattern
+    /// that requires all terms to be present in the same line, regardless of order.
+    /// For example, "foo bar" will match lines containing both "foo" and "bar".
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[structopt(long = "--rga-and")]
+    pub and_mode: bool,
 }
 
 #[derive(StructOpt, Debug, Deserialize, Serialize, JsonSchema, Default, Clone, PartialEq)]
@@ -382,8 +391,82 @@ where
         res.print_config_schema = arg_matches.print_config_schema;
         res.rg_help = arg_matches.rg_help;
         res.rg_version = arg_matches.rg_version;
+        res.and_mode = arg_matches.and_mode;
     }
     Ok(res)
+}
+
+/// Transform a space-separated query into an AND regex pattern.
+///
+/// For example, "foo bar baz" becomes "(?i)(?=.*foo)(?=.*bar)(?=.*baz).*"
+/// This matches lines containing all terms in any order.
+pub fn transform_and_query(query: &str) -> String {
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    if terms.is_empty() {
+        return String::new();
+    }
+    if terms.len() == 1 {
+        return terms[0].to_string();
+    }
+    // Use lookaheads to require all terms to be present
+    // Escape regex special characters in each term
+    let lookaheads: String = terms
+        .iter()
+        .map(|term| format!("(?=.*{})", regex::escape(term)))
+        .collect();
+    format!("{lookaheads}.*")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_transform_and_query_empty() {
+        assert_eq!(transform_and_query(""), "");
+        assert_eq!(transform_and_query("   "), "");
+    }
+
+    #[test]
+    fn test_transform_and_query_single_term() {
+        assert_eq!(transform_and_query("foo"), "foo");
+        assert_eq!(transform_and_query("  bar  "), "bar");
+    }
+
+    #[test]
+    fn test_transform_and_query_multiple_terms() {
+        let result = transform_and_query("foo bar");
+        assert_eq!(result, "(?=.*foo)(?=.*bar).*");
+
+        let result = transform_and_query("foo bar baz");
+        assert_eq!(result, "(?=.*foo)(?=.*bar)(?=.*baz).*");
+    }
+
+    #[test]
+    fn test_transform_and_query_escapes_special_chars() {
+        // Regex special characters should be escaped
+        let result = transform_and_query("foo.bar baz*");
+        assert_eq!(result, r"(?=.*foo\.bar)(?=.*baz\*).*");
+    }
+
+    #[test]
+    fn test_transform_and_query_matches_correctly() {
+        use regex::Regex;
+
+        let pattern = transform_and_query("foo bar");
+        let re = Regex::new(&pattern).unwrap();
+
+        // Should match lines with both terms in any order
+        assert!(re.is_match("foo bar"));
+        assert!(re.is_match("bar foo"));
+        assert!(re.is_match("something foo other bar end"));
+        assert!(re.is_match("bar is before foo here"));
+
+        // Should NOT match lines missing a term
+        assert!(!re.is_match("only foo here"));
+        assert!(!re.is_match("only bar here"));
+        assert!(!re.is_match("neither term"));
+    }
 }
 
 /// Split arguments into the ones we care about and the ones rg cares about

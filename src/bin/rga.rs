@@ -1,7 +1,7 @@
 use anyhow::Result;
 use rga::adapters::custom::map_exe_error;
 use rga::adapters::*;
-use rga::config::{RgaConfig, split_args};
+use rga::config::{RgaConfig, split_args, transform_and_query};
 use rga::matching::*;
 use rga::print_dur;
 use ripgrep_all as rga;
@@ -118,6 +118,13 @@ fn main() -> anyhow::Result<()> {
     let exe = std::env::current_exe().expect("Could not get executable location");
     let preproc_exe = exe.with_file_name("rga-preproc");
 
+    // Transform query for AND mode if enabled
+    let passthrough_args = if config.and_mode {
+        transform_passthrough_args_for_and_mode(passthrough_args)
+    } else {
+        passthrough_args
+    };
+
     let before = Instant::now();
     let mut cmd = Command::new("rg");
     cmd.args(rg_args)
@@ -138,6 +145,31 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(result.code().unwrap_or(1));
     }
     Ok(())
+}
+
+/// Transform passthrough arguments for AND mode.
+/// The first positional argument (the search pattern) is transformed using lookaheads.
+fn transform_passthrough_args_for_and_mode(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut result = Vec::new();
+    let mut found_pattern = false;
+
+    for arg in args {
+        if !found_pattern {
+            // Check if this looks like an option (starts with -)
+            if let Some(s) = arg.to_str() {
+                if !s.starts_with('-') {
+                    // This is the pattern - transform it
+                    let transformed = transform_and_query(s);
+                    result.push(std::ffi::OsString::from(transformed));
+                    found_pattern = true;
+                    continue;
+                }
+            }
+        }
+        result.push(arg);
+    }
+
+    result
 }
 
 /// add the directory that contains `rga` to PATH, so rga-preproc can find pandoc etc (if we are on Windows where we include dependent binaries)
